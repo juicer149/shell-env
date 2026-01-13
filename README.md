@@ -9,6 +9,9 @@ and integrates tools.
 The design goal is long-term stability, low cognitive overhead,
 and explicit ownership of responsibilities.
 
+This repository treats the shell as a small interactive system,
+not a collection of startup side effects.
+
 ---
 
 ## Philosophy
@@ -46,20 +49,26 @@ shell/
 ```
 
 ### `bash-ui/`
+
 Owns the interactive prompt (PS1).
 
 Implements a **reactive, event-driven terminal UI**:
+
 - Context (user, path) is shown only on meaningful events
 - Events include:
   - directory changes
   - terminal resize (SIGWINCH)
   - new tmux panes
-  - visual reset (`clear`, Ctrl-L)
+  - visual reset (`clear`, Ctrl-L, observed as semantic events)
 - Otherwise, only the action anchor (`$`) is shown
+
+Context visibility is based on shell state observation,
+not terminal output tricks or forced redraws.
 
 This avoids repetition and reduces visual noise.
 
 ### `aliases.sh`
+
 Shell ergonomics and command aliases.
 
 Contains:
@@ -68,6 +77,7 @@ Contains:
 - no UI concerns
 
 ### `path.sh`
+
 Centralized PATH management.
 
 Rules:
@@ -76,16 +86,20 @@ Rules:
 - keep PATH logic out of `.bashrc`
 
 ### `lang/`
+
 Language-specific toolchain initialization.
 
 Each language gets its own file to avoid cross-contamination.
+
 Currently:
 - `rust.sh` → Rust toolchain
 
 ### `tools/`
+
 Optional integrations with external tools.
 
 These are explicit opt-ins, not assumptions.
+
 Currently:
 - `direnv.sh` → direnv integration
 

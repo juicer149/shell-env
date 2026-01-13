@@ -2,35 +2,92 @@
 # =========================================================
 # Sticky-context, event-driven Bash prompt
 #
-# FINAL PRACTICAL VERSION
-# -----------------------
-# This is a small reactive TUI system for Bash.
+# FINAL, DOCUMENTED VERSION
+# =========================================================
 #
-# Context (identity + path) is shown ONLY when it matters:
-#   - directory changes
-#   - terminal resize (SIGWINCH)
-#   - new tmux pane
-#   - visual reset (clear / Ctrl-L)
+# OVERVIEW
+# --------
+# This file implements a *reactive*, *stateful* prompt system
+# for Bash. It is intentionally NOT a static PS1 string.
 #
-# Otherwise, only the action anchor "$" is shown.
+# Instead, the prompt:
 #
-# In this version, `clear` IS intentionally wrapped,
-# because in daily terminal use it is a semantic "reset"
-# event, not just a command.
+#   - observes shell state (PWD, terminal width, tmux pane)
+#   - reacts only to meaningful events
+#   - avoids repeating context unless it has changed
+#
+# The result is:
+#   - less visual noise
+#   - clearer orientation
+#   - predictable behavior across tmux and non-tmux terminals
+#
+# This file is designed to be:
+#   - correct Bash (no hacks relying on terminal quirks)
+#   - portable (tmux, wezterm, normal terminals)
+#   - explainable months later
+#
+# ---------------------------------------------------------
+# IMPORTANT HISTORICAL NOTES (WHY THIS LOOKS THE WAY IT DOES)
+# ---------------------------------------------------------
+#
+# 1. We DO NOT override `clear`:
+#    ---------------------------
+#    Overriding `clear` caused subtle redraw bugs and
+#    inconsistent behavior across terminals.
+#
+#    Instead, we *observe* `clear` via a DEBUG trap.
+#
+# 2. We DO NOT use PS0:
+#    ------------------
+#    PS0 prints text. It does NOT execute code.
+#    Using PS0 caused "__prompt_ps0" to be printed
+#    before every command.
+#
+#    The correct mechanism for observing commands
+#    is `trap DEBUG`.
+#
+# 3. We NEVER force redraws with output (printf/newlines):
+#    -----------------------------------------------------
+#    A prompt is not output — it is state.
+#    Writing newlines created phantom blank lines in tmux.
+#
+#    All redraws are done by letting Bash naturally
+#    re-enter the prompt cycle.
+#
+# If you are tempted to change any of the above:
+# stop, re-read this section, then proceed carefully.
 #
 # =========================================================
 
+# ---------------------------------------------------------
+# Hard reset of prompt-related globals
+#
+# Why:
+# - Old shells may still have PS0 or DEBUG traps set
+# - Reloading this file must be idempotent
+# ---------------------------------------------------------
+
 unset PS1
+unset PS0
+trap - DEBUG
 
 # ---------------------------------------------------------
 # Configuration
 # ---------------------------------------------------------
 
-MIN_COLS=10        # Below this width: never show context
-LEVEL_WIDTH=10    # Identity verbosity step (per 10 columns)
+# Minimum terminal width required to show context.
+# Below this, ONLY "$" is shown.
+MIN_COLS=10
+
+# Width step used for identity verbosity.
+# Every LEVEL_WIDTH columns allow more identity detail.
+LEVEL_WIDTH=10
 
 # ---------------------------------------------------------
-# Styles (all non-printing wrapped)
+# Styles
+#
+# All ANSI escape sequences are wrapped in \[ \]
+# so Bash can correctly calculate prompt width.
 # ---------------------------------------------------------
 
 CLR_DIM="\[\033[2m\]"
@@ -40,25 +97,28 @@ CLR_YELLOW="\[\033[33m\]"
 CLR_RESET="\[\033[0m\]"
 
 # ---------------------------------------------------------
-# Internal state (observer memory)
+# Internal observer state
+#
+# These variables remember *what the user has already seen*.
 # ---------------------------------------------------------
 
 # Last directory for which context was rendered
 __PROMPT_LAST_PWD="${__PROMPT_LAST_PWD-}"
 
-# Last tmux pane we rendered context for
+# Last tmux pane where context was rendered
 __PROMPT_LAST_PANE="${__PROMPT_LAST_PANE-}"
 
-# Context visibility toggle (dirty flag)
-# 1 = context must be shown on next render
-# 0 = context may remain hidden
+# Dirty flag:
+#   1 → context MUST be shown on next render
+#   0 → context may remain hidden
 __PROMPT_FORCE_CONTEXT="${__PROMPT_FORCE_CONTEXT-1}"
 
 # ---------------------------------------------------------
-# Signal handler: terminal resize (SIGWINCH)
+# SIGWINCH handler (terminal resize)
 #
-# Resize invalidates layout assumptions.
-# Mark context dirty and let the next prompt redraw it.
+# Why:
+# - Width-based truncation depends on COLUMNS
+# - Resize invalidates previous layout assumptions
 # ---------------------------------------------------------
 
 __prompt_on_sigwinch() {
@@ -68,7 +128,30 @@ __prompt_on_sigwinch() {
 trap '__prompt_on_sigwinch' SIGWINCH
 
 # ---------------------------------------------------------
-# Helper: short user name (single character)
+# DEBUG trap (semantic command observer)
+#
+# Why:
+# - Runs BEFORE each command
+# - Sees the exact command via $BASH_COMMAND
+# - Executes code without producing output
+#
+# Used to treat `clear` as a semantic "reset" event.
+# ---------------------------------------------------------
+
+__prompt_on_debug() {
+  case "$BASH_COMMAND" in
+    clear|clear\ *)
+      __PROMPT_FORCE_CONTEXT=1
+      ;;
+  esac
+}
+
+trap '__prompt_on_debug' DEBUG
+
+# ---------------------------------------------------------
+# Helper: short username
+#
+# Used for compact identity rendering.
 # ---------------------------------------------------------
 
 _user_short() {
@@ -76,7 +159,16 @@ _user_short() {
 }
 
 # ---------------------------------------------------------
-# Smart path renderer (width-budgeted)
+# Smart path renderer
+#
+# Properties:
+# - Budgeted by terminal width
+# - Works from the *current directory backwards*
+# - Avoids double slashes (~/dev, not ~//dev)
+# - Emphasizes the current directory
+#
+# This function is intentionally careful and imperative.
+# Readability > cleverness.
 # ---------------------------------------------------------
 
 render_path_smart() {
@@ -101,7 +193,13 @@ render_path_smart() {
 
   for (( i=${#segments[@]}-1; i>=0; i-- )); do
     local part="${segments[i]}"
-    local candidate="${part}${sep}${result}"
+
+    # Special-case "~" to avoid "~//dir"
+    if [[ "$part" == "~" && -z "$result" ]]; then
+      local candidate="~"
+    else
+      local candidate="${part}${sep}${result}"
+    fi
 
     (( ${#candidate} > effective_cols )) && break
 
@@ -109,7 +207,7 @@ render_path_smart() {
     sep="/"
   done
 
-  # Emphasize current directory
+  # Emphasize the current directory
   local last="${result##*/}"
   local rest="${result%/*}"
 
@@ -124,6 +222,10 @@ render_path_smart() {
 
 # ---------------------------------------------------------
 # Identity renderer
+#
+# Grows with terminal width:
+#   narrow → shortuser@host
+#   wide   → user@host
 # ---------------------------------------------------------
 
 render_identity() {
@@ -139,6 +241,9 @@ render_identity() {
 
 # ---------------------------------------------------------
 # Action renderer
+#
+# Always rendered.
+# This is the interaction anchor.
 # ---------------------------------------------------------
 
 render_action() {
@@ -146,7 +251,10 @@ render_action() {
 }
 
 # ---------------------------------------------------------
-# Prompt renderer (observer + layout owner)
+# Prompt renderer
+#
+# This function OWNS layout and newlines.
+# No helper function prints newlines.
 # ---------------------------------------------------------
 
 _render_prompt() {
@@ -156,9 +264,7 @@ _render_prompt() {
   if [[ -n "$TMUX_PANE" && "$TMUX_PANE" != "$__PROMPT_LAST_PANE" ]]; then
     __PROMPT_FORCE_CONTEXT=1
     __PROMPT_LAST_PANE="$TMUX_PANE"
-  fi
-
-  # Very narrow terminals: suppress context entirely
+  fi  # Extremely narrow terminals: minimal prompt
   if (( cols < MIN_COLS )); then
     PS1="${CLR_YELLOW}\\$ ${CLR_RESET}"
     __PROMPT_LAST_PWD="$PWD"
@@ -168,15 +274,10 @@ _render_prompt() {
 
   local out=""
 
-  # Render context only when dirty
+  # Render context ONLY when dirty
   if [[ "$PWD" != "$__PROMPT_LAST_PWD" || "$__PROMPT_FORCE_CONTEXT" -eq 1 ]]; then
-    local ident
-    ident="$(render_identity "$cols")"
-    out+="${CLR_DIM}${CLR_ITALIC}${ident}${CLR_RESET}"$'\n'
-
-    local path
-    path="$(render_path_smart "$cols")"
-    out+="${CLR_DIM}${path}${CLR_RESET}"$'\n'
+    out+="${CLR_DIM}${CLR_ITALIC}$(render_identity "$cols")${CLR_RESET}"$'\n'
+    out+="${CLR_DIM}$(render_path_smart "$cols")${CLR_RESET}"$'\n'
   fi
 
   # Action line (always)
@@ -184,43 +285,27 @@ _render_prompt() {
 
   PS1="$out"
 
-  # Update observer state
+  # Update observer memory
   __PROMPT_LAST_PWD="$PWD"
   __PROMPT_FORCE_CONTEXT=0
 }
 
 # ---------------------------------------------------------
 # Dispatcher
+#
+# PROMPT_COMMAND is the *only* place where PS1 is set.
 # ---------------------------------------------------------
 
 PROMPT_COMMAND="_render_prompt; true"
 
 # ---------------------------------------------------------
-# Wrapped clear
+# Ctrl-L binding
 #
-# Semantics:
-#   clear = visual reset event
-#   → screen cleared
-#   → context must be shown again
+# Ctrl-L normally clears the screen WITHOUT executing a
+# command, bypassing all observers.
 #
-# This intentionally overrides `clear` for interactive use.
+# Binding it to `clear` turns it into a semantic event
+# that flows through DEBUG → PROMPT_COMMAND.
 # ---------------------------------------------------------
 
-clear() {
-  __PROMPT_FORCE_CONTEXT=1
-  command clear
-}
-
-# ---------------------------------------------------------
-# Make Ctrl-L behave like a semantic clear
-#
-# Ctrl-L normally clears the screen WITHOUT running a
-# command, which bypasses PROMPT_COMMAND.
-#
-# We bind it to:
-#   - clear input line
-#   - run our wrapped clear
-#   - force a proper redraw
-# ---------------------------------------------------------
-
-bind '"\C-l":"\C-uclear\n"'
+bind '"\C-l":"clear\n"'
