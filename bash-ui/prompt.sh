@@ -90,10 +90,14 @@ LEVEL_WIDTH=10
 # so Bash can correctly calculate prompt width.
 # ---------------------------------------------------------
 
+# Presentation primitives
 CLR_DIM="\[\033[2m\]"
 CLR_BOLD="\[\033[1m\]"
 CLR_ITALIC="\[\033[3m\]"
-CLR_YELLOW="\[\033[33m\]"
+
+# Deterministic colors (256-color palette)
+CLR_GRAY="\[\033[38;5;245m\]"   # stable light gray
+CLR_YELLOW="\[\033[33m\]"       # action anchor
 CLR_RESET="\[\033[0m\]"
 
 # ---------------------------------------------------------
@@ -264,7 +268,9 @@ _render_prompt() {
   if [[ -n "$TMUX_PANE" && "$TMUX_PANE" != "$__PROMPT_LAST_PANE" ]]; then
     __PROMPT_FORCE_CONTEXT=1
     __PROMPT_LAST_PANE="$TMUX_PANE"
-  fi  # Extremely narrow terminals: minimal prompt
+  fi
+
+  # Extremely narrow terminals: minimal prompt
   if (( cols < MIN_COLS )); then
     PS1="${CLR_YELLOW}\\$ ${CLR_RESET}"
     __PROMPT_LAST_PWD="$PWD"
@@ -276,8 +282,8 @@ _render_prompt() {
 
   # Render context ONLY when dirty
   if [[ "$PWD" != "$__PROMPT_LAST_PWD" || "$__PROMPT_FORCE_CONTEXT" -eq 1 ]]; then
-    out+="${CLR_DIM}${CLR_ITALIC}$(render_identity "$cols")${CLR_RESET}"$'\n'
-    out+="${CLR_DIM}$(render_path_smart "$cols")${CLR_RESET}"$'\n'
+    out+="${CLR_GRAY}${CLR_ITALIC}$(render_identity "$cols")${CLR_RESET}"$'\n'
+    out+="${CLR_GRAY}$(render_path_smart "$cols")${CLR_RESET}"$'\n'
   fi
 
   # Action line (always)
