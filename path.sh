@@ -23,4 +23,7 @@ prepend_path "$HOME/go/bin"
 prepend_path "$HOME/.nimble/bin"
 prepend_path "$HOME/.luarocks/bin"
 
+# Personal CLI tools
+#prepend_path "$HOME/dev/tools/style-scout-css/.venv/bin"
+
 export PATH

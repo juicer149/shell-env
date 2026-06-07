@@ -1,13 +1,12 @@
 # ls-colors.sh
 # -------------------------------------------------
-# Visual classification for file listings (ls)
+# File classification for ls
 #
 # Philosophy:
-# - No colors for semantics
-# - Use typography only
-# - Let the terminal decide how bold/italic look
+# - Minimal signal
+# - No semantic coloring
+# - Avoid fragile styling (italic often inconsistent)
 # -------------------------------------------------
 
-# Directories: bold
-# Regular files: italic
-export LS_COLORS="di=1:fi=3"
+# Directories: bold only
+export LS_COLORS="di=1"
